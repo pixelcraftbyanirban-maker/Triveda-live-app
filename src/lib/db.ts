@@ -13,6 +13,7 @@ import type {
   ReportCategory,
   ReportSourceType,
   ReportStatus,
+  SutraChatMessage,
   SutraPlan,
   UserProfile,
 } from "./types";
@@ -76,8 +77,19 @@ function ensureSchema(db: DatabaseSync): void {
       report_date TEXT NOT NULL,
       source_type TEXT NOT NULL,
       file_name TEXT NOT NULL,
+      image_data_url TEXT,
       status TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS sutra_messages (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'sutra-grounded',
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -124,12 +136,19 @@ function ensureSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
   `);
+
+  try {
+    db.exec("ALTER TABLE reports ADD COLUMN image_data_url TEXT");
+  } catch {
+    // Column already exists
+  }
 }
 
 function seedInitialData(db: DatabaseSync, mode: "seeded" | "empty"): void {
   const now = new Date().toISOString();
 
   db.exec(`
+    DELETE FROM sutra_messages;
     DELETE FROM notifications;
     DELETE FROM biomarker_readings;
     DELETE FROM reports;
@@ -845,6 +864,7 @@ export function listReports(filters?: {
     reportDate: String(r.report_date),
     sourceType: String(r.source_type) as ReportSourceType,
     fileName: String(r.file_name),
+    imageDataUrl: r.image_data_url ? String(r.image_data_url) : null,
     status: String(r.status) as ReportStatus,
     notes: String(r.notes),
     createdAt: String(r.created_at),
@@ -890,7 +910,11 @@ export function createReportWithExtraction(input: {
   reportDate?: string;
   sourceType: ReportSourceType;
   fileName: string;
+  imageDataUrl?: string | null;
   markerKey?: MarkerKey;
+  extractedValue?: number | null;
+  unit?: string;
+  notes?: string;
   needsReview?: boolean;
 }): HealthReport {
   const db = getDb();
@@ -903,14 +927,16 @@ export function createReportWithExtraction(input: {
   let inferredTitle = input.title?.trim() || "Vitamin D & Vitality Panel";
   let inferredCategory: ReportCategory = input.category ?? "Vitamin";
 
-  if (lowerName.includes("iron") || lowerName.includes("cbc") || lowerName.includes("blood") || lowerName.includes("haemoglobin")) {
-    inferredMarker = lowerName.includes("iron") ? "iron" : "haemoglobin";
-    inferredTitle = input.title?.trim() || (lowerName.includes("iron") ? "Iron Profile Report" : "Complete Blood Count");
-    inferredCategory = input.category ?? "Blood";
-  } else if (lowerName.includes("calc")) {
-    inferredMarker = "calcium";
-    inferredTitle = input.title?.trim() || "Serum Calcium Report";
-    inferredCategory = input.category ?? "Blood";
+  if (!input.markerKey) {
+    if (lowerName.includes("iron") || lowerName.includes("cbc") || lowerName.includes("blood") || lowerName.includes("haemoglobin")) {
+      inferredMarker = lowerName.includes("iron") ? "iron" : "haemoglobin";
+      inferredTitle = input.title?.trim() || (lowerName.includes("iron") ? "Iron Profile Report" : "Complete Blood Count");
+      inferredCategory = input.category ?? "Blood";
+    } else if (lowerName.includes("calc")) {
+      inferredMarker = "calcium";
+      inferredTitle = input.title?.trim() || "Serum Calcium Report";
+      inferredCategory = input.category ?? "Blood";
+    }
   }
 
   const markerMeta: Record<
@@ -930,8 +956,8 @@ export function createReportWithExtraction(input: {
   const labName = input.labName?.trim() || "City Diagnostic Laboratory";
 
   db.prepare(
-    `INSERT INTO reports (id, user_id, title, category, lab_name, report_date, source_type, file_name, status, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO reports (id, user_id, title, category, lab_name, report_date, source_type, file_name, image_data_url, status, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     DEFAULT_USER_ID,
@@ -941,10 +967,18 @@ export function createReportWithExtraction(input: {
     reportDate,
     input.sourceType,
     input.fileName,
+    input.imageDataUrl ?? null,
     status,
-    `Uploaded via ${input.sourceType} (${input.fileName})`,
+    input.notes?.trim() || `Uploaded via ${input.sourceType} (${input.fileName})`,
     now
   );
+
+  const initialVal =
+    input.extractedValue !== undefined && input.extractedValue !== null
+      ? input.extractedValue
+      : needsReview
+        ? null
+        : meta.defaultVal;
 
   db.prepare(
     `INSERT INTO biomarker_readings (id, report_id, user_id, marker_key, marker_name, value, unit, ref_low, ref_high, ref_display, recorded_at, is_unclear, verified)
@@ -955,8 +989,8 @@ export function createReportWithExtraction(input: {
     DEFAULT_USER_ID,
     inferredMarker,
     meta.name,
-    needsReview ? null : meta.defaultVal,
-    meta.unit,
+    initialVal,
+    input.unit || meta.unit,
     meta.low,
     meta.high,
     meta.refDisplay,
@@ -987,6 +1021,8 @@ export function verifyReportDetail(
   reportId: string,
   input: {
     readingId?: string;
+    markerKey?: MarkerKey;
+    title?: string;
     value: number | null;
     unit?: string;
     skipForNow?: boolean;
@@ -1000,24 +1036,42 @@ export function verifyReportDetail(
     report.parameters?.find((p) => p.id === input.readingId) ??
     report.parameters?.[0];
 
+  const markerMeta: Record<
+    MarkerKey,
+    { name: string; unit: string; low: number; high: number; refDisplay: string }
+  > = {
+    vitamin_d: { name: "Vitamin D", unit: "ng/mL", low: 30, high: 100, refDisplay: "≥ 30 ng/mL" },
+    iron: { name: "Iron", unit: "µg/dL", low: 60, high: 170, refDisplay: "60 – 170 µg/dL" },
+    calcium: { name: "Calcium", unit: "mg/dL", low: 8.6, high: 10.2, refDisplay: "8.6 – 10.2 mg/dL" },
+    haemoglobin: { name: "Haemoglobin", unit: "g/dL", low: 12.0, high: 15.5, refDisplay: "12.0 – 15.5 g/dL" },
+  };
+
   if (targetReading) {
+    const nextKey = input.markerKey ?? targetReading.markerKey;
+    const meta = markerMeta[nextKey];
     if (input.skipForNow) {
       db.prepare(
-        `UPDATE biomarker_readings SET is_unclear = 1, verified = 0 WHERE id = ?`
-      ).run(targetReading.id);
+        `UPDATE biomarker_readings SET marker_key = ?, marker_name = ?, ref_low = ?, ref_high = ?, ref_display = ?, is_unclear = 1, verified = 0 WHERE id = ?`
+      ).run(nextKey, meta.name, meta.low, meta.high, meta.refDisplay, targetReading.id);
     } else {
       db.prepare(
-        `UPDATE biomarker_readings SET value = ?, unit = ?, is_unclear = 0, verified = 1 WHERE id = ?`
+        `UPDATE biomarker_readings SET marker_key = ?, marker_name = ?, value = ?, unit = ?, ref_low = ?, ref_high = ?, ref_display = ?, is_unclear = 0, verified = 1 WHERE id = ?`
       ).run(
+        nextKey,
+        meta.name,
         input.value,
-        input.unit ?? targetReading.unit,
+        input.unit ?? meta.unit,
+        meta.low,
+        meta.high,
+        meta.refDisplay,
         targetReading.id
       );
     }
   }
 
-  db.prepare(`UPDATE reports SET status = ? WHERE id = ?`).run(
+  db.prepare(`UPDATE reports SET status = ?, title = ? WHERE id = ?`).run(
     input.skipForNow ? "saved" : "verified",
+    input.title?.trim() || report.title,
     reportId
   );
 
@@ -1183,4 +1237,43 @@ export function verifyAuthOtp(token: string, otpCode: string): boolean {
     );
   }
   return true;
+}
+
+export function listSutraMessages(): SutraChatMessage[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM sutra_messages WHERE user_id = ? ORDER BY created_at ASC"
+    )
+    .all(DEFAULT_USER_ID) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    role: (String(r.role) as "user" | "assistant") || "assistant",
+    content: String(r.content),
+    provider: r.provider ? String(r.provider) : undefined,
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function addSutraMessage(
+  role: "user" | "assistant",
+  content: string,
+  provider = "sutra-grounded"
+): SutraChatMessage {
+  const db = getDb();
+  const id = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO sutra_messages (id, user_id, role, content, provider, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, DEFAULT_USER_ID, role, content, provider, createdAt);
+  return { id, role, content, provider, createdAt };
+}
+
+export function clearSutraMessages(): void {
+  const db = getDb();
+  db.prepare("DELETE FROM sutra_messages WHERE user_id = ?").run(
+    DEFAULT_USER_ID
+  );
 }

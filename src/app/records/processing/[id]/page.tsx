@@ -50,16 +50,24 @@ export default function ProcessingReportPage() {
 
         {/* Uploaded file card */}
         <div className="mt-4 bg-white border border-[#e3e3e0] rounded-[18px] p-4 shadow-[0_4px_14px_rgba(20,41,43,0.05)] flex items-center gap-3.5">
-          <div className="w-[54px] h-[64px] rounded-[10px] bg-[#efefec] border border-[#e3e3e0] p-2 flex flex-col justify-between shrink-0">
-            <span className="text-[9px] font-bold text-[#086567] uppercase">
-              {report?.sourceType === "pdf" ? "PDF" : "SCAN"}
-            </span>
-            <div className="space-y-1">
-              <div className="h-1 bg-[#d6d6d2] rounded-full" />
-              <div className="h-1 bg-[#d6d6d2] rounded-full w-4/5" />
-              <div className="h-1 bg-[#d6d6d2] rounded-full w-3/5" />
+          {report?.imageDataUrl ? (
+            <img
+              src={report.imageDataUrl}
+              alt="Captured report thumbnail"
+              className="w-[54px] h-[64px] rounded-[10px] border border-[#e3e3e0] object-cover shrink-0"
+            />
+          ) : (
+            <div className="w-[54px] h-[64px] rounded-[10px] bg-[#efefec] border border-[#e3e3e0] p-2 flex flex-col justify-between shrink-0">
+              <span className="text-[9px] font-bold text-[#086567] uppercase">
+                {report?.sourceType === "pdf" ? "PDF" : "SCAN"}
+              </span>
+              <div className="space-y-1">
+                <div className="h-1 bg-[#d6d6d2] rounded-full" />
+                <div className="h-1 bg-[#d6d6d2] rounded-full w-4/5" />
+                <div className="h-1 bg-[#d6d6d2] rounded-full w-3/5" />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="min-w-0">
             <p className="text-[15px] font-bold text-[#22282b]">

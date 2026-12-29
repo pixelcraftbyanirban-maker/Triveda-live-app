@@ -74,10 +74,19 @@ export interface HealthReport {
   reportDate: string;
   sourceType: ReportSourceType;
   fileName: string;
+  imageDataUrl?: string | null;
   status: ReportStatus;
   notes: string;
   createdAt: string;
   parameters?: BiomarkerReading[];
+}
+
+export interface SutraChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  provider?: string;
+  createdAt: string;
 }
 
 export interface NotificationItem {

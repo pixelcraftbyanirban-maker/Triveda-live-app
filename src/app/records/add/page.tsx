@@ -7,6 +7,7 @@ import { Camera, FileCheck2, FileText, Info } from "lucide-react";
 import { PhoneShell } from "@/components/PhoneShell";
 import { AppHeader } from "@/components/AppHeader";
 import { BottomNav } from "@/components/BottomNav";
+import { compressImageFileToDataUrl } from "@/lib/image-capture";
 import type { MarkerKey, ReportSourceType } from "@/lib/types";
 
 export default function AddReportPage() {
@@ -18,7 +19,8 @@ export default function AddReportPage() {
   async function submitUpload(
     sourceType: ReportSourceType,
     fileName: string,
-    markerHint?: MarkerKey
+    markerHint?: MarkerKey,
+    imageDataUrl?: string | null
   ) {
     setUploading(true);
     try {
@@ -29,6 +31,7 @@ export default function AddReportPage() {
           sourceType,
           fileName,
           markerKey: markerHint,
+          ...(imageDataUrl ? { imageDataUrl } : {}),
           needsReview: true,
         }),
       });
@@ -41,14 +44,18 @@ export default function AddReportPage() {
     }
   }
 
-  function handleFileChange(
+  async function handleFileChange(
     e: React.ChangeEvent<HTMLInputElement>,
     sourceType: ReportSourceType
   ) {
     const file = e.target.files?.[0];
-    if (file) {
-      submitUpload(sourceType, file.name);
+    if (!file) return;
+    if (sourceType === "gallery" && file.type.startsWith("image/")) {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      await submitUpload(sourceType, file.name, undefined, dataUrl);
+      return;
     }
+    await submitUpload(sourceType, file.name);
   }
 
   return (

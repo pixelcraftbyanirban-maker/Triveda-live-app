@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { RotateCcw, Sparkles, Database, Bell } from "lucide-react";
+import { SutraChatWidget } from "./SutraChatWidget";
 
 interface PhoneShellProps {
   children: React.ReactNode;
@@ -23,7 +24,10 @@ export function PhoneShell({
   onModeChanged,
 }: PhoneShellProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [busyMode, setBusyMode] = useState<string | null>(null);
+  const showSutraChatFab =
+    pathname.startsWith("/sutra") && pathname !== "/sutra/chat";
 
   async function switchDemoMode(mode: "seeded" | "empty") {
     try {
@@ -100,6 +104,7 @@ export function PhoneShell({
         <main className="flex-1 overflow-y-auto overflow-x-hidden phone-scroll">
           {children}
         </main>
+        {showSutraChatFab ? <SutraChatWidget /> : null}
         {bottomNav ? <div className="shrink-0">{bottomNav}</div> : null}
       </div>
     </div>

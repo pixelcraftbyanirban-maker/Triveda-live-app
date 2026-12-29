@@ -5,6 +5,8 @@ import { deleteReport, getReportById, verifyReportDetail } from "@/lib/db";
 
 const PatchReportSchema = z.object({
   readingId: z.string().trim().optional(),
+  markerKey: z.enum(["iron", "calcium", "vitamin_d", "haemoglobin"]).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
   value: z.number().finite().min(0).max(5000).nullable(),
   unit: z.string().trim().min(1).max(24).optional(),
   skipForNow: z.boolean().optional(),
